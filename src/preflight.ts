@@ -34,7 +34,7 @@ const TRANSIENT_ERROR_CODES = new Set([
 ]);
 
 const TRANSIENT_MESSAGE =
-  /could not resolve host|connection (?:reset|refused|timed out)|failed to connect|network is unreachable|remote end hung up|unexpected disconnect|operation timed out|rpc failed|http 5\d\d|tls connection was non-properly terminated|temporary failure|temporarily unavailable|too many connections|the database system is (?:starting up|shutting down)|deadlock detected|could not serialize access|index\.lock|another git process/i;
+  /could not resolve host|connection (?:reset|refused|timed out)|failed to connect|network is unreachable|remote end hung up|unexpected disconnect|operation timed out|rpc failed|http 5\d\d|tls connection was non-properly terminated|temporary failure|temporarily unavailable|too many connections|the database system is (?:starting up|shutting down)|deadlock detected|could not serialize access|index\.lock|another git process|cannot lock ref/i;
 
 export interface PreflightRetryOptions {
   retries: number;

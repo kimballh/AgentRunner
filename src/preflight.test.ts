@@ -22,6 +22,21 @@ describe("runPreflightPhase", () => {
     expect(onRetry).toHaveBeenCalledTimes(2);
   });
 
+  test("retries a fetch that lost a ref lock to a concurrent Git process", async () => {
+    const operation = vi
+      .fn<() => Promise<string>>()
+      .mockRejectedValueOnce(
+        new Error(
+          "fetch base branch failed with exit 1: git fetch origin\nerror: cannot lock ref 'refs/remotes/origin/dev': is at a5db6ceec2 but expected 9e232e0828",
+        ),
+      )
+      .mockResolvedValue("ok");
+
+    await expect(runPreflightPhase("fetch Git base branch", operation, { retries: 2, delayMs: 0 })).resolves.toBe("ok");
+
+    expect(operation).toHaveBeenCalledTimes(2);
+  });
+
   test("does not retry deterministic failures and records the phase", async () => {
     const cause = Object.assign(new Error("permission denied"), { code: "42501", detail: "table agent_runs" });
     const operation = vi.fn<() => Promise<never>>().mockRejectedValue(cause);
