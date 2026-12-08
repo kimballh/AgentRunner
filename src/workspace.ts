@@ -333,7 +333,7 @@ function withAbortSignal(runner: WorkspaceCommandRunner, signal?: AbortSignal): 
   };
 }
 
-async function resolveUpstreamBranch(repoRoot: string, runner: WorkspaceCommandRunner): Promise<string> {
+export async function resolveUpstreamBranch(repoRoot: string, runner: WorkspaceCommandRunner): Promise<string> {
   let result: ProcessResult;
   try {
     result = await runner.run(["git", "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"], {
@@ -638,7 +638,7 @@ function resolveConfiguredPath(input: string, base: string): string {
   return path.isAbsolute(input) ? input : path.resolve(base, input);
 }
 
-function slugify(input: string): string {
+export function slugify(input: string): string {
   const slug = input
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")

@@ -686,6 +686,15 @@ export class AgentRunStore {
     );
   }
 
+  async recordT3Thread(id: number, workerId: string, threadId: string, link: string | null): Promise<void> {
+    await this.pool.query(
+      `UPDATE ${this.table}
+       SET t3_thread_id = $3, link = COALESCE($4, link), updated_at = NOW()
+       WHERE id = $1 AND locked_by = $2`,
+      [id, workerId, threadId, link],
+    );
+  }
+
   async markSucceeded(id: number, workerId: string, result: ExecutionResult, attemptNumber?: number): Promise<boolean> {
     const updated = await this.finalizeQuery(
       `UPDATE ${this.table}
@@ -731,10 +740,11 @@ export class AgentRunStore {
     run: AgentRunRow,
     error: unknown,
     result?: ExecutionResult,
+    options: { retryable?: boolean } = {},
   ): Promise<boolean> {
     const attempts = run.attempts ?? 1;
     const retries = run.num_retries ?? 0;
-    const shouldRetry = attempts <= retries;
+    const shouldRetry = options.retryable !== false && attempts <= retries;
     const updated = await this.finalizeQuery(
       `UPDATE ${this.table}
        SET status = $3,

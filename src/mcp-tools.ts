@@ -214,6 +214,7 @@ export function createToolServer(queue: QueueApi, principal: Principal): McpServ
       retry_count: z.number().int().min(0).max(100).optional(),
       base_branch: text.optional(),
       reuse_session: z.boolean().optional(),
+      group: text.optional().describe("T3 executor: thread group name, or a title prefix when T3 has no groups"),
     }),
     false,
     (args) => queue.mutate(principal, "upsert_job", args as JobInput),

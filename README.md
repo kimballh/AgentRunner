@@ -145,6 +145,38 @@ worktree is created. Setup defaults to `[setup].script` in
 `.codex/environments/environment.toml` when present. You can override it with
 `[git].setup_script`, `[git].setup_command`, or disable it with `--no-setup`.
 
+## Run jobs as T3 Code threads
+
+Set `executor = "t3"` (or `--executor t3`) to run each claimed row as a thread in
+[T3 Code](https://github.com/pingdotgg/t3code) on the same machine instead of
+starting the Codex or Claude CLI. The queue, claiming, heartbeats, retries,
+cancellation and completion receipts are unchanged; T3 owns the worktree, setup
+scripts and transcript, so you can open any automation run in T3 and reply to it.
+The default `executor = "process"` never contacts T3.
+
+- **Sign-in:** AgentRunner signs in to T3's MCP server by minting a one-time
+  pairing code with the local T3 CLI, so no browser approval is needed. The
+  30-day token is stored in `[t3].token_file` (mode 600) and replaced before it
+  expires or when T3 rejects it. Set `[t3].cli` if neither `t3` on `PATH` nor a
+  `/Applications/T3 Code*.app` bundle is available.
+- **Project:** the T3 project whose folder is `[git].repo` (or the startup
+  directory), or `[t3].project` by id or title.
+- **Model:** `agent_provider` maps to T3's provider (`claude` is T3's
+  `claudeAgent`); `model_name` and `reasoning_effort` pass through and T3
+  validates them. A model T3 does not offer fails the row without retrying.
+- **Workspace:** `workspace_mode = cwd` runs in the project folder; otherwise T3
+  creates a worktree from `base_branch` (or `[git].base_branch`, or the
+  upstream branch). AgentRunner's worktree cleanup does not touch these.
+- **Groups:** `group_name` puts the thread in that T3 thread group when T3
+  offers groups (Labs → Thread groups); otherwise it prefixes the title.
+- **Outcome:** a completed run marks the row succeeded and settles the thread.
+  A failed run follows the row's retries, continuing in the same thread. A run
+  waiting for a person fails the row without retrying and stays unsettled in
+  T3. Cancelling a row interrupts its T3 run; stopping AgentRunner leaves the
+  run going so the next attempt adopts it.
+- **Availability:** workers do not claim rows while the T3 server is
+  unreachable. Session reuse (`reuse_session`) is not supported.
+
 ## Job Table
 
 `setup-db` creates the requested `agent_runs` table and adds operational columns

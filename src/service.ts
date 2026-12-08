@@ -6,6 +6,9 @@ import type { ExecutionObserver } from "./types.js";
 import { randomUUID } from "node:crypto";
 import { startDashboard, type DashboardServer } from "./dashboard.js";
 import { runAgent } from "./executors/index.js";
+import { runT3, T3RunError } from "./executors/t3.js";
+import { T3Auth } from "./t3/auth.js";
+import { connectT3, t3Reachable } from "./t3/client.js";
 import { runPreflightPhase } from "./preflight.js";
 import { AgentRunStore, type CancellationRequestResult, type RetryRequestOutcome } from "./store.js";
 import type {
@@ -49,9 +52,12 @@ export class AgentRunnerService {
   private readonly sleepers = new Set<() => void>();
   private stopPromise?: Promise<void>;
   private readonly activeRuns = new Map<number, { workerId: string; controller: AbortController }>();
+  private readonly t3Auth: T3Auth;
+  private t3Down = false;
 
   constructor(private readonly config: ServiceConfig) {
     this.store = new AgentRunStore(config);
+    this.t3Auth = new T3Auth(config.t3);
     this.completionSpool = new CompletionSpool(defaultSpoolDirectory(config));
   }
 
@@ -133,6 +139,10 @@ export class AgentRunnerService {
         await this.sleep(this.config.pollFrequencyMs);
         continue;
       }
+      if (this.config.executor === "t3" && !(await this.t3Available())) {
+        await this.sleep(this.config.pollFrequencyMs);
+        continue;
+      }
       let claimed;
       try {
         claimed = await this.store.claimNext(workerId, this.config.agentProvider === "both" ? provider : undefined);
@@ -194,6 +204,12 @@ export class AgentRunnerService {
       let workspace: WorkspaceResult | undefined;
       let executionResult: ExecutionResult | undefined;
       try {
+        if (this.config.executor === "t3") {
+          recorder.phase("executing");
+          executionResult = await this.executeT3(claimed, workerId, controller.signal, recorder.observe);
+          await this.finishExecution(claimed, workerId, executionResult, recorder, controller.signal);
+          continue;
+        }
         const reuseRequested = Boolean(
           claimed.row.session_id && claimed.row.reused_from_run_id && claimed.row.worktree_path,
         );
@@ -290,32 +306,7 @@ export class AgentRunnerService {
         if (workspace.reuseLogs) {
           result.logs = `--- session reuse workspace refresh ---\n${workspace.reuseLogs}\n${result.logs}`;
         }
-        recorder.observe({
-          source: "lifecycle",
-          kind: "result",
-          data: {
-            exit_code: result.exitCode,
-            session_id: result.sessionId,
-            last_message: result.lastMessage?.slice(0, 1024),
-          },
-        });
-        recorder.phase("finalizing");
-        if (result.exitCode === 0) {
-          // Save full output before waiting on any journal or another worker's
-          // completion transaction. The marker lets storage verify drain state.
-          result.outputComplete = false;
-          result.journalEndSequence = recorder.sequenceNumber;
-          await this.retainSuccessfulCompletion(claimed, workerId, result, false);
-          await recorder.finish();
-          if (recorder.error) this.logWorkerError(workerId, "flushing successful execution output", recorder.error);
-          const pending = this.pendingCompletions.get(`${claimed.row.id}:${claimed.row.attempts ?? 1}`);
-          if (pending) pending.ready = true;
-          await this.flushCompletions();
-          continue;
-        }
-        result.outputComplete = await recorder.finish();
-        if (recorder.error) throw recorder.error;
-        await this.finalizeResult(claimed, workerId, result, controller.signal);
+        await this.finishExecution(claimed, workerId, result, recorder, controller.signal);
       } catch (error) {
         if (executionResult?.exitCode === 0) {
           // An executor outcome is not a database outcome. In particular, never
@@ -327,10 +318,12 @@ export class AgentRunnerService {
           continue;
         }
         recorder.phase("finalizing");
-        const result = workspace ? failureResultForWorkspace(workspace) : { exitCode: 1, logs: "" };
+        const t3Failure = error instanceof T3RunError ? error : undefined;
+        const result =
+          t3Failure?.result ?? (workspace ? failureResultForWorkspace(workspace) : { exitCode: 1, logs: "" });
         result.outputComplete = await recorder.finish();
         await this.preflightPhase(workerId, claimed.row.id, "persist run failure (database)", () =>
-          this.finalizeError(claimed, workerId, error, result, controller.signal),
+          this.finalizeError(claimed, workerId, error, result, t3Failure?.retryable ?? true),
         ).catch((markError) => {
           this.logWorkerError(workerId, `marking run ${claimed.row.id} failed`, markError);
         });
@@ -345,6 +338,94 @@ export class AgentRunnerService {
         await this.refreshQueued();
       }
     }
+  }
+
+  private async finishExecution(
+    claimed: ClaimedRun,
+    workerId: string,
+    result: ExecutionResult,
+    recorder: AttemptRecorder,
+    signal: AbortSignal,
+  ): Promise<void> {
+    recorder.observe({
+      source: "lifecycle",
+      kind: "result",
+      data: {
+        exit_code: result.exitCode,
+        session_id: result.sessionId,
+        last_message: result.lastMessage?.slice(0, 1024),
+      },
+    });
+    recorder.phase("finalizing");
+    if (result.exitCode === 0) {
+      // Save full output before waiting on any journal or another worker's
+      // completion transaction. The marker lets storage verify drain state.
+      result.outputComplete = false;
+      result.journalEndSequence = recorder.sequenceNumber;
+      await this.retainSuccessfulCompletion(claimed, workerId, result, false);
+      await recorder.finish();
+      if (recorder.error) this.logWorkerError(workerId, "flushing successful execution output", recorder.error);
+      const pending = this.pendingCompletions.get(`${claimed.row.id}:${claimed.row.attempts ?? 1}`);
+      if (pending) pending.ready = true;
+      await this.flushCompletions();
+      return;
+    }
+    result.outputComplete = await recorder.finish();
+    if (recorder.error) throw recorder.error;
+    await this.finalizeResult(claimed, workerId, result, signal);
+  }
+
+  /** Runs a claimed row as a T3 Code thread; T3 owns the worktree and the transcript. */
+  private async executeT3(
+    claimed: ClaimedRun,
+    workerId: string,
+    signal: AbortSignal,
+    observe: ExecutionObserver,
+  ): Promise<ExecutionResult> {
+    if (claimed.row.session_id && claimed.row.reused_from_run_id) {
+      claimed.row = await this.preflightPhase(workerId, claimed.row.id, "decline session reuse (database)", () =>
+        this.store.abandonSessionReuse(
+          claimed.row.id,
+          workerId,
+          claimed.requested,
+          claimed.requestedBaseBranch,
+          "the t3 executor does not resume CLI sessions",
+        ),
+      );
+      claimed.resolved = claimed.requested;
+    }
+    await this.recordExecutionStarted(claimed, workerId);
+    const tools = await this.preflightPhase(workerId, claimed.row.id, "connect to T3 Code", () =>
+      connectT3(this.config.t3, this.t3Auth),
+    );
+    try {
+      return await this.withProviderSlot(claimed.resolved.provider, () =>
+        runT3({
+          row: claimed.row,
+          resolved: claimed.resolved,
+          requestedBaseBranch: claimed.requestedBaseBranch,
+          config: this.config,
+          tools,
+          signal,
+          observe,
+          recordThread: (threadId, link) =>
+            this.preflightPhase(workerId, claimed.row.id, "persist T3 thread (database)", () =>
+              this.store.recordT3Thread(claimed.row.id, workerId, threadId, link),
+            ),
+        }),
+      );
+    } finally {
+      await tools.close().catch(() => undefined);
+    }
+  }
+
+  private async t3Available(): Promise<boolean> {
+    const reachable = await t3Reachable(this.config.t3);
+    if (reachable === this.t3Down) {
+      console.warn(reachable ? "T3 Code is reachable again; resuming claims" : "T3 Code is not reachable; holding claims");
+    }
+    this.t3Down = !reachable;
+    return reachable;
   }
 
   private async recordExecutionStarted(claimed: ClaimedRun, workerId: string): Promise<void> {
@@ -543,14 +624,14 @@ export class AgentRunnerService {
     workerId: string,
     error: unknown,
     result: ExecutionResult | undefined,
-    signal: AbortSignal,
+    retryable: boolean,
   ): Promise<void> {
     if (await this.cancellationRequested(claimed.row.id, workerId)) {
       await this.store.markCancelled(claimed.row.id, workerId, result, claimed.row.attempts ?? 1);
       return;
     }
 
-    const finalized = await this.store.markFailed(claimed.row.id, workerId, claimed.row, error, result);
+    const finalized = await this.store.markFailed(claimed.row.id, workerId, claimed.row, error, result, { retryable });
     if (!finalized && (await this.store.isCancellationRequested(claimed.row.id, workerId))) {
       await this.store.markCancelled(claimed.row.id, workerId, result, claimed.row.attempts ?? 1);
     }

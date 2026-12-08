@@ -30,6 +30,7 @@ export interface JobInput {
   retry_count?: number;
   base_branch?: string;
   reuse_session?: boolean;
+  group?: string;
 }
 export interface JournalEvent extends ExecutionEvent {
   sequence: number;
@@ -193,6 +194,7 @@ export class QueueApi {
       retry_count: "num_retries",
       base_branch: "base_branch",
       reuse_session: "reuse_session",
+      group: "group_name",
     } as const;
     for (const [key, column] of Object.entries(mapping)) {
       const value = input[key as keyof JobInput];
