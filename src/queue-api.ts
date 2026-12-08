@@ -31,6 +31,7 @@ export interface JobInput {
   base_branch?: string;
   reuse_session?: boolean;
   group?: string;
+  auto_settle?: boolean;
 }
 export interface JournalEvent extends ExecutionEvent {
   sequence: number;
@@ -195,6 +196,7 @@ export class QueueApi {
       base_branch: "base_branch",
       reuse_session: "reuse_session",
       group: "group_name",
+      auto_settle: "auto_settle",
     } as const;
     for (const [key, column] of Object.entries(mapping)) {
       const value = input[key as keyof JobInput];

@@ -57,6 +57,8 @@ export interface T3Config {
   waitTimeoutMs: number;
   /** How long a job keeps following a thread that waits on a watched PR or background work. */
   followUpTimeoutMs: number;
+  /** Default for rows whose auto_settle is NULL. */
+  autoSettle: boolean;
 }
 
 export interface ServiceConfig {
@@ -132,6 +134,7 @@ export interface AgentRunRow {
   cancel_requested_at?: Date | null;
   group_name?: string | null;
   t3_thread_id?: string | null;
+  auto_settle?: boolean | null;
 }
 
 export interface RunListItem {

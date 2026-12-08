@@ -136,14 +136,12 @@ export async function runT3(input: T3RunInput): Promise<ExecutionResult> {
   }
 
   const firstStatus = await waitForRun(tools, threadId, runId, config.t3.waitTimeoutMs, input.signal, note);
-  const { status, detached } = await followUp(
-    tools,
-    threadId,
-    { runId, status: firstStatus },
-    config,
-    input.signal,
-    note,
-  );
+  const autoSettle = row.auto_settle ?? config.t3.autoSettle;
+  // Without auto-settle the thread keeps its PR watches, so T3 carries the work on and settles
+  // the thread when its PR merges; the row need not hold a worker meanwhile.
+  const { status, detached } = autoSettle
+    ? await followUp(tools, threadId, { runId, status: firstStatus }, config, input.signal, note)
+    : { status: firstStatus, detached: true };
   const lastMessage = await readLastMessage(tools, threadId).catch(() => undefined);
   const result: ExecutionResult = {
     exitCode: status === "completed" ? 0 : 1,
@@ -154,6 +152,7 @@ export async function runT3(input: T3RunInput): Promise<ExecutionResult> {
   };
 
   if (status === "completed" && detached) {
+    if (!autoSettle) await note("auto_settle is off; the T3 thread stays active");
     result.logs = logs.join("\n");
     return result;
   }

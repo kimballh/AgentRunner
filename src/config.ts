@@ -259,6 +259,7 @@ export async function loadConfig(
           "~/.agentrunner/t3-mcp-token.json",
       ),
       waitTimeoutMs: positiveInteger(numberFrom(t3Toml.wait_timeout_ms) ?? 30_000, "t3.wait_timeout_ms"),
+      autoSettle: booleanFrom(t3Toml.auto_settle) ?? true,
       followUpTimeoutMs: nonNegativeInteger(
         numberFrom(t3Toml.follow_up_timeout_ms) ?? 2 * 60 * 60_000,
         "t3.follow_up_timeout_ms",

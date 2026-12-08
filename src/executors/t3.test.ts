@@ -74,6 +74,7 @@ function config(): ServiceConfig {
       runtimeMode: "full-access",
       waitTimeoutMs: 10,
       followUpTimeoutMs: 60_000,
+      autoSettle: true,
       home: os.tmpdir(),
       cli: [],
       tokenFile: "",
@@ -235,6 +236,21 @@ describe("t3 executor", () => {
       "run-2",
     ]);
     expect(tools.calls.at(-1)).toEqual({ name: "t3_thread_organize", args: { threadId: "thread-1", action: "settle" } });
+  });
+
+  test("with auto_settle off the job ends with the turn and leaves the thread and its watch to T3", async () => {
+    const tools = fakeTools({
+      ...baseHandlers,
+      t3_thread_read: () => ({
+        thread: { status: "completed", activeRunId: null, latestRunId: "run-1", pullRequests: [{ watching: true }] },
+        items: [{ type: "assistant_message", text: "PR open; watching CI" }],
+      }),
+    });
+    const { result } = await run(tools, { auto_settle: false });
+
+    expect(result).toMatchObject({ exitCode: 0, lastMessage: "PR open; watching CI" });
+    expect(tools.calls.filter((call) => call.name === "t3_thread_read")).toHaveLength(1);
+    expect(tools.calls.some((call) => call.name === "t3_thread_organize")).toBe(false);
   });
 
   test("after the follow-up timeout the job succeeds and the watching thread stays active", async () => {

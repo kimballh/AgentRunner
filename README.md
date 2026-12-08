@@ -170,14 +170,19 @@ The default `executor = "process"` never contacts T3.
 - **Groups:** `group_name` puts the thread in that T3 thread group when T3
   offers groups (Labs → Thread groups); otherwise it prefixes the title.
 - **Waiting on T3:** agents in T3 wait for CI or a merge by watching the pull
-  request and ending their turn; T3 wakes the thread with a new run. While the
-  thread has a watched pull request or background work, the row stays running
-  and follows those runs. After `[t3].follow_up_timeout_ms` (default two hours)
+  request and ending their turn; T3 wakes the thread with a new run. With
+  auto-settle on, while the thread has a watched pull request or background
+  work, the row stays running and follows those runs. After `[t3].follow_up_timeout_ms` (default two hours)
   the row succeeds and the thread stays active to finish on its own.
-- **Outcome:** a completed run marks the row succeeded and settles the thread.
-  A failed run follows the row's retries, continuing in the same thread. A run
-  waiting for a person fails the row without retrying and stays unsettled in
-  T3. Cancelling a row interrupts its T3 run; stopping AgentRunner leaves the
+- **Settling:** a completed run marks the row succeeded and settles the thread.
+  Set a row's `auto_settle` to `false` (or `[t3].auto_settle = false` for every
+  row) to end the row with the turn and leave the thread active: an automation
+  that opens a pull request then stays in T3's sidebar, keeps its PR watch, and
+  T3 settles it when the PR merges (Settings → auto-settle on merge, on by
+  default).
+- **Outcome:** failed and waiting threads are never settled. A failed run
+  follows the row's retries, continuing in the same thread. A run waiting for a
+  person fails the row without retrying. Cancelling a row interrupts its T3 run; stopping AgentRunner leaves the
   run going so the next attempt adopts it.
 - **Availability:** workers do not claim rows while the T3 server is
   unreachable. Session reuse (`reuse_session`) is not supported.
