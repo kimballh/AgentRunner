@@ -169,6 +169,11 @@ The default `executor = "process"` never contacts T3.
   upstream branch). AgentRunner's worktree cleanup does not touch these.
 - **Groups:** `group_name` puts the thread in that T3 thread group when T3
   offers groups (Labs → Thread groups); otherwise it prefixes the title.
+- **Waiting on T3:** agents in T3 wait for CI or a merge by watching the pull
+  request and ending their turn; T3 wakes the thread with a new run. While the
+  thread has a watched pull request or background work, the row stays running
+  and follows those runs. After `[t3].follow_up_timeout_ms` (default two hours)
+  the row succeeds and the thread stays active to finish on its own.
 - **Outcome:** a completed run marks the row succeeded and settles the thread.
   A failed run follows the row's retries, continuing in the same thread. A run
   waiting for a person fails the row without retrying and stays unsettled in

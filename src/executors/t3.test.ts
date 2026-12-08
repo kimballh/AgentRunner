@@ -70,11 +70,23 @@ function config(): ServiceConfig {
   return {
     cwd: os.tmpdir(),
     git: { remote: "origin", branchPrefix: "agentrunner", createWorktrees: "auto" },
-    t3: { runtimeMode: "full-access", waitTimeoutMs: 10, home: os.tmpdir(), cli: [], tokenFile: "" },
+    t3: {
+      runtimeMode: "full-access",
+      waitTimeoutMs: 10,
+      followUpTimeoutMs: 60_000,
+      home: os.tmpdir(),
+      cli: [],
+      tokenFile: "",
+    },
   } as ServiceConfig;
 }
 
-async function run(tools: T3Tools, rowOverrides: Partial<AgentRunRow> = {}, signal?: AbortSignal) {
+async function run(
+  tools: T3Tools,
+  rowOverrides: Partial<AgentRunRow> = {},
+  signal?: AbortSignal,
+  followUpTimeoutMs = 60_000,
+) {
   const recorded: Array<[string, string | null]> = [];
   const target = row(rowOverrides);
   const result = await runT3({
@@ -86,7 +98,7 @@ async function run(tools: T3Tools, rowOverrides: Partial<AgentRunRow> = {}, sign
       reasoningEffort: target.reasoning_effort ?? undefined,
     },
     requestedBaseBranch: target.base_branch,
-    config: config(),
+    config: { ...config(), t3: { ...config().t3, followUpTimeoutMs } },
     tools,
     signal,
     recordThread: async (threadId, link) => {
@@ -199,6 +211,44 @@ describe("t3 executor", () => {
     const shutdownTools = fakeTools(baseHandlers);
     await run(shutdownTools, {}, shutdown.signal);
     expect(shutdownTools.calls.some((call) => call.name === "t3_thread_interrupt")).toBe(false);
+  });
+
+  test("a thread still watching a PR keeps the job open and follows the run its wake starts", async () => {
+    const reads = [
+      { status: "completed", activeRunId: null, latestRunId: "run-1", pullRequests: [{ watching: true }] },
+      { status: "running", activeRunId: "run-2", latestRunId: "run-2", pullRequests: [{ watching: true }] },
+    ];
+    const settled = { status: "completed", activeRunId: null, latestRunId: "run-2", pullRequests: [] };
+    const tools = fakeTools({
+      ...baseHandlers,
+      t3_thread_read: (args) =>
+        args.view === "messages"
+          ? { thread: settled, items: [{ type: "assistant_message", text: "merged" }] }
+          : { thread: reads.shift() ?? settled, items: [] },
+      t3_thread_wait: (args) => ({ runId: args.runId, status: "completed", timedOut: false }),
+    });
+    const { result } = await run(tools);
+
+    expect(result).toMatchObject({ exitCode: 0, lastMessage: "merged" });
+    expect(tools.calls.filter((call) => call.name === "t3_thread_wait").map((call) => call.args.runId)).toEqual([
+      "run-1",
+      "run-2",
+    ]);
+    expect(tools.calls.at(-1)).toEqual({ name: "t3_thread_organize", args: { threadId: "thread-1", action: "settle" } });
+  });
+
+  test("after the follow-up timeout the job succeeds and the watching thread stays active", async () => {
+    const tools = fakeTools({
+      ...baseHandlers,
+      t3_thread_read: () => ({
+        thread: { status: "completed", activeRunId: null, latestRunId: "run-1", pullRequests: [{ watching: true }] },
+        items: [{ type: "assistant_message", text: "waiting on CI" }],
+      }),
+    });
+    const { result } = await run(tools, {}, undefined, 0);
+
+    expect(result).toMatchObject({ exitCode: 0, result: { t3: { detached: true } } });
+    expect(tools.calls.some((call) => call.name === "t3_thread_organize")).toBe(false);
   });
 
   test("group ids are RFC 4122 name-based UUIDs", () => {

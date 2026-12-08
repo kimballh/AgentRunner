@@ -55,6 +55,8 @@ export interface T3Config {
   runtimeMode: T3RuntimeMode;
   tokenFile: string;
   waitTimeoutMs: number;
+  /** How long a job keeps following a thread that waits on a watched PR or background work. */
+  followUpTimeoutMs: number;
 }
 
 export interface ServiceConfig {
