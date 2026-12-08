@@ -26,6 +26,8 @@ describe("loadConfig", () => {
     let config = await loadConfig({}, cwd);
     expect(config.executor).toBe("process");
     expect(config.t3.runtimeMode).toBe("full-access");
+    expect(config.t3.followUpTimeoutMs).toBe(2 * 60 * 60_000);
+    expect(config.t3.autoSettle).toBe(true);
     expect(config.t3.tokenFile).toBe(path.join(os.homedir(), ".agentrunner", "t3-mcp-token.json"));
 
     await fs.writeFile(

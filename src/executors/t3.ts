@@ -34,6 +34,8 @@ const readResult = z.object({
     status: runStatus,
     activeRunId: z.string().nullish(),
     latestRunId: z.string().nullish(),
+    pullRequests: z.array(z.object({ watching: z.boolean().optional() })).optional(),
+    pendingBackgroundTasks: z.array(z.unknown()).optional(),
   }),
   items: z.array(z.object({ type: z.string().optional(), text: z.string().optional() })).default([]),
 });
@@ -133,16 +135,27 @@ export async function runT3(input: T3RunInput): Promise<ExecutionResult> {
     }
   }
 
-  const status = await waitForRun(tools, threadId, runId, config.t3.waitTimeoutMs, input.signal, note);
+  const firstStatus = await waitForRun(tools, threadId, runId, config.t3.waitTimeoutMs, input.signal, note);
+  const autoSettle = row.auto_settle ?? config.t3.autoSettle;
+  // Without auto-settle the thread keeps its PR watches, so T3 carries the work on and settles
+  // the thread when its PR merges; the row need not hold a worker meanwhile.
+  const { status, detached } = autoSettle
+    ? await followUp(tools, threadId, { runId, status: firstStatus }, config, input.signal, note)
+    : { status: firstStatus, detached: true };
   const lastMessage = await readLastMessage(tools, threadId).catch(() => undefined);
   const result: ExecutionResult = {
     exitCode: status === "completed" ? 0 : 1,
     link: link ?? undefined,
     lastMessage,
     logs: logs.join("\n"),
-    result: { t3: { threadId, runId, status, link } },
+    result: { t3: { threadId, runId, status, link, detached } },
   };
 
+  if (status === "completed" && detached) {
+    if (!autoSettle) await note("auto_settle is off; the T3 thread stays active");
+    result.logs = logs.join("\n");
+    return result;
+  }
   if (status === "completed") {
     await callTool(tools, "t3_thread_organize", { threadId, action: "settle" })
       .then(() => note("settled T3 thread"))
@@ -154,6 +167,62 @@ export async function runT3(input: T3RunInput): Promise<ExecutionResult> {
     throw new T3RunError(`T3 thread is waiting for user input: ${link ?? threadId}`, false, result);
   }
   return result;
+}
+
+/**
+ * A turn can end while the agent still waits on T3: a watched pull request or background
+ * work wakes the thread with a new run. The job finishes when nothing is left to wake it,
+ * or, after follow_up_timeout_ms, is released with the thread left active to carry on.
+ */
+async function followUp(
+  tools: T3Tools,
+  threadId: string,
+  first: { runId: string | undefined; status: string },
+  config: ServiceConfig,
+  signal: AbortSignal | undefined,
+  note: (text: string) => Promise<void>,
+): Promise<{ status: string; detached: boolean }> {
+  const deadline = Date.now() + config.t3.followUpTimeoutMs;
+  let current = first;
+  let announced = false;
+  for (;;) {
+    if (current.status !== "completed") return { status: current.status, detached: false };
+    const thread = readResult.parse(await tools.call("t3_thread_read", { threadId, limit: 1 })).thread;
+    const nextRunId = thread.activeRunId ?? thread.latestRunId ?? undefined;
+    if (nextRunId && nextRunId !== current.runId) {
+      await note(`following T3 run ${nextRunId}`);
+      current = {
+        runId: nextRunId,
+        status: await waitForRun(tools, threadId, nextRunId, config.t3.waitTimeoutMs, signal, note),
+      };
+      continue;
+    }
+    const watching = (thread.pullRequests ?? []).filter((pullRequest) => pullRequest.watching).length;
+    const background = thread.pendingBackgroundTasks?.length ?? 0;
+    if (!watching && !background) return { status: "completed", detached: false };
+    if (signal?.aborted) return { status: "cancelled", detached: false };
+    if (Date.now() >= deadline) {
+      await note("follow-up timed out; the T3 thread stays active to finish on its own");
+      return { status: "completed", detached: true };
+    }
+    if (!announced) {
+      await note(`waiting for T3 to wake the thread (${watching} watched PR, ${background} background task)`);
+      announced = true;
+    }
+    await sleep(Math.min(config.t3.waitTimeoutMs, deadline - Date.now()), signal);
+  }
+}
+
+function sleep(ms: number, signal: AbortSignal | undefined): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(done, ms);
+    signal?.addEventListener("abort", done, { once: true });
+    function done(): void {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", done);
+      resolve();
+    }
+  });
 }
 
 async function waitForRun(

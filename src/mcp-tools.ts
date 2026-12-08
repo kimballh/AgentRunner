@@ -215,6 +215,10 @@ export function createToolServer(queue: QueueApi, principal: Principal): McpServ
       base_branch: text.optional(),
       reuse_session: z.boolean().optional(),
       group: text.optional().describe("T3 executor: thread group name, or a title prefix when T3 has no groups"),
+      auto_settle: z
+        .boolean()
+        .optional()
+        .describe("T3 executor: settle the thread when the job succeeds; false leaves it for T3 to settle when its PR merges"),
     }),
     false,
     (args) => queue.mutate(principal, "upsert_job", args as JobInput),

@@ -65,6 +65,10 @@ runtime_mode = "full-access"
 cli = []
 token_file = "~/.agentrunner/t3-mcp-token.json"
 wait_timeout_ms = 30000
+# How long a job follows a thread that is waiting on a watched PR or background work.
+follow_up_timeout_ms = 7200000
+# Settle a thread when its job succeeds; a row's auto_settle column overrides this.
+auto_settle = true
 
 # Optional remote MCP queue controller. Requires Auth0; does not start workers.
 [mcp]
