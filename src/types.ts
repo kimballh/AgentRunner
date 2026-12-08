@@ -5,6 +5,8 @@ export type RunStatus = "queued" | "retry" | "running" | "completion_pending" | 
 export type WorktreeMode = "auto" | "always" | "never";
 export type RunWorkspaceMode = "cwd" | "worktree";
 export type SetupMode = "auto" | "always" | "never";
+export type ExecutorKind = "process" | "t3";
+export type T3RuntimeMode = "approval-required" | "auto-accept-edits" | "auto" | "full-access";
 
 export interface CodexConfig {
   bin: string;
@@ -41,6 +43,20 @@ export interface GitConfig {
   setupCommand: string[];
 }
 
+export interface T3Config {
+  /** MCP origin; when unset, read from the running T3 server's runtime file. */
+  url?: string;
+  /** T3 data directory (T3CODE_HOME); default ~/.t3. */
+  home: string;
+  /** Command that runs the T3 CLI on this machine, used to mint sign-in pairing codes. */
+  cli: string[];
+  /** Project id or title; when unset, the project whose folder is the configured repository. */
+  project?: string;
+  runtimeMode: T3RuntimeMode;
+  tokenFile: string;
+  waitTimeoutMs: number;
+}
+
 export interface ServiceConfig {
   cwd: string;
   configPath: string;
@@ -61,6 +77,8 @@ export interface ServiceConfig {
   git: GitConfig;
   codex: CodexConfig;
   claude: ClaudeConfig;
+  executor: ExecutorKind;
+  t3: T3Config;
   mcp?: McpConfig;
   outputMaxBytes?: number;
 }
@@ -110,6 +128,8 @@ export interface AgentRunRow {
   requested_reasoning_effort?: string | null;
   requested_base_branch?: string | null;
   cancel_requested_at?: Date | null;
+  group_name?: string | null;
+  t3_thread_id?: string | null;
 }
 
 export interface RunListItem {

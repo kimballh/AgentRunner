@@ -74,6 +74,8 @@ ALTER TABLE ${table} ADD COLUMN IF NOT EXISTS requested_model_name text;
 ALTER TABLE ${table} ADD COLUMN IF NOT EXISTS requested_reasoning_effort text;
 ALTER TABLE ${table} ADD COLUMN IF NOT EXISTS requested_base_branch text;
 ALTER TABLE ${table} ADD COLUMN IF NOT EXISTS cancel_requested_at timestamp;
+ALTER TABLE ${table} ADD COLUMN IF NOT EXISTS group_name text;
+ALTER TABLE ${table} ADD COLUMN IF NOT EXISTS t3_thread_id text;
 
 CREATE INDEX IF NOT EXISTS agent_runs_status_priority_idx
     ON ${table} (status, priority DESC, created_at ASC);

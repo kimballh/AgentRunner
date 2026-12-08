@@ -1,4 +1,5 @@
 import fs from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { parse as parseToml } from "smol-toml";
 import { loadDotenv, optionalEnv } from "./env.js";
@@ -6,9 +7,11 @@ import type {
   AgentMode,
   AgentProvider,
   AgentProviderMode,
+  ExecutorKind,
   RunWorkspaceMode,
   ServiceConfig,
   SetupMode,
+  T3RuntimeMode,
   WorktreeMode,
 } from "./types.js";
 
@@ -39,6 +42,7 @@ export interface ConfigOverrides {
   mcpHost?: string;
   mcpPort?: string | number;
   mcpPublicUrl?: string;
+  executor?: string;
 }
 
 type TomlConfig = Record<string, unknown>;
@@ -61,6 +65,7 @@ export async function loadConfig(
   const claudeToml = section(toml.claude);
   const gitToml = section(toml.git);
   const mcp = section(toml.mcp);
+  const t3Toml = section(toml.t3);
   const oauth = section(mcp.oauth);
 
   const databaseUrlEnvVar =
@@ -239,6 +244,22 @@ export async function loadConfig(
       permissionMode: optionalEnv("AGENTRUNNER_CLAUDE_PERMISSION_MODE") ?? stringFrom(claudeToml.permission_mode),
       extraArgs: [...stringArray(claudeToml.extra_args), ...envList("AGENTRUNNER_CLAUDE_EXTRA_ARGS")],
     },
+    executor: parseExecutor(
+      stringFrom(overrides.executor) ?? optionalEnv("AGENTRUNNER_EXECUTOR") ?? stringFrom(toml.executor) ?? "process",
+    ),
+    t3: {
+      url: optionalEnv("AGENTRUNNER_T3_URL") ?? stringFrom(t3Toml.url),
+      home: expandHome(optionalEnv("T3CODE_HOME") ?? stringFrom(t3Toml.home) ?? "~/.t3"),
+      cli: envList("AGENTRUNNER_T3_CLI").length ? envList("AGENTRUNNER_T3_CLI") : stringArray(t3Toml.cli),
+      project: optionalEnv("AGENTRUNNER_T3_PROJECT") ?? stringFrom(t3Toml.project),
+      runtimeMode: parseT3RuntimeMode(stringFrom(t3Toml.runtime_mode) ?? "full-access"),
+      tokenFile: expandHome(
+        optionalEnv("AGENTRUNNER_T3_TOKEN_FILE") ??
+          stringFrom(t3Toml.token_file) ??
+          "~/.agentrunner/t3-mcp-token.json",
+      ),
+      waitTimeoutMs: positiveInteger(numberFrom(t3Toml.wait_timeout_ms) ?? 30_000, "t3.wait_timeout_ms"),
+    },
   };
 
   validateSqlIdentifier(config.databaseSchema, "database_schema");
@@ -259,6 +280,20 @@ export function parseAgentProvider(value: string): AgentProvider {
     return value;
   }
   throw new Error(`Invalid default_agent_provider: ${value}`);
+}
+
+export function parseExecutor(value: string): ExecutorKind {
+  if (value === "process" || value === "t3") {
+    return value;
+  }
+  throw new Error(`Invalid executor: ${value}; expected process or t3`);
+}
+
+export function parseT3RuntimeMode(value: string): T3RuntimeMode {
+  if (value === "approval-required" || value === "auto-accept-edits" || value === "auto" || value === "full-access") {
+    return value;
+  }
+  throw new Error(`Invalid t3.runtime_mode: ${value}`);
 }
 
 export function parseAgentMode(value: string): AgentMode {
@@ -318,6 +353,10 @@ async function readTomlConfig(configPath: string): Promise<TomlConfig> {
 
 function section(value: unknown): TomlConfig {
   return value && typeof value === "object" && !Array.isArray(value) ? (value as TomlConfig) : {};
+}
+
+function expandHome(value: string): string {
+  return value === "~" || value.startsWith("~/") ? path.join(os.homedir(), value.slice(1)) : value;
 }
 
 function stringFrom(value: unknown): string | undefined {

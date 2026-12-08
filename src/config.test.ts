@@ -20,6 +20,25 @@ afterEach(() => {
 });
 
 describe("loadConfig", () => {
+  test("the t3 executor is opt-in and reads its [t3] section", async () => {
+    const cwd = await tempDir();
+    process.env.AGENTRUNNER_DATABASE_URL = "postgres://test/db";
+    let config = await loadConfig({}, cwd);
+    expect(config.executor).toBe("process");
+    expect(config.t3.runtimeMode).toBe("full-access");
+    expect(config.t3.tokenFile).toBe(path.join(os.homedir(), ".agentrunner", "t3-mcp-token.json"));
+
+    await fs.writeFile(
+      path.join(cwd, "agentrunner_config.toml"),
+      'executor = "t3"\n[t3]\nproject = "builtecho"\nruntime_mode = "auto"\ncli = ["t3"]',
+    );
+    config = await loadConfig({}, cwd);
+    expect(config.executor).toBe("t3");
+    expect(config.t3).toMatchObject({ project: "builtecho", runtimeMode: "auto", cli: ["t3"] });
+    expect((await loadConfig({ executor: "process" }, cwd)).executor).toBe("process");
+    await expect(loadConfig({ executor: "docker" }, cwd)).rejects.toThrow("Invalid executor");
+  });
+
   test("MCP has independent defaults and CLI/env/TOML precedence", async () => {
     const cwd = await tempDir();
     await fs.writeFile(

@@ -8,6 +8,8 @@ database_table = "agent_runs"
 agent_provider = "both"
 default_agent_provider = "codex"
 agent_mode = "exec"
+# "process" runs the Codex/Claude CLIs; "t3" runs each job as a T3 Code thread (see [t3]).
+executor = "process"
 # Concurrent workers per enabled provider (two total when agent_provider = "both").
 num_workers = 1
 poll_frequency_ms = 60000
@@ -50,6 +52,19 @@ default_model = ""
 default_reasoning_effort = ""
 permission_mode = ""
 extra_args = []
+
+# Used only when executor = "t3".
+[t3]
+# MCP origin; default: the running T3 server on this machine.
+url = ""
+# T3 project id or title; default: the project whose folder is [git].repo or the startup directory.
+project = ""
+# approval-required, auto-accept-edits, auto, or full-access.
+runtime_mode = "full-access"
+# Command for the local T3 CLI; default: `t3` on PATH, then /Applications/T3 Code*.app.
+cli = []
+token_file = "~/.agentrunner/t3-mcp-token.json"
+wait_timeout_ms = 30000
 
 # Optional remote MCP queue controller. Requires Auth0; does not start workers.
 [mcp]
